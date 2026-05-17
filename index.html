@@ -1,0 +1,2295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>小红客 - 小红书博主CRM系统</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'xhs-red': '#FF2442',
+                        'xhs-pink': '#FFF0F0',
+                        'tag-green': '#52C41A',
+                        'tag-blue': '#1890FF',
+                        'tag-red': '#FF4D4F',
+                        'tag-yellow': '#FAAD14',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background-color: #d9d9d9; border-radius: 3px; }
+        ::-webkit-scrollbar-track { background-color: transparent; }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; transform: scale(0.95); }
+            to { opacity: 1; transform: scale(1); }
+        }
+        .fade-in {
+            animation: fadeIn 0.2s ease-out;
+        }
+        
+        .modal-backdrop {
+            background-color: rgba(0, 0, 0, 0.5);
+        }
+    </style>
+</head>
+<body>
+    <div id="app"></div>
+
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        const STORAGE_KEY = 'xiaohongke_customers';
+        const TAGS_KEY = 'xiaohongke_tags';
+        const SETTINGS_KEY = 'xiaohongke_settings';
+        const BACKUP_KEY = 'xiaohongke_backup_reminder';
+        const PASSWORD_KEY = 'xiaohongke_password';
+        const ACTIVATION_KEY = 'xiaohongke_activation';
+        const TEMPLATES_KEY = 'xiaohongke_templates';
+        
+        // 免费版客户数量限制
+        const FREE_LIMIT = 50;
+        
+        // 预设激活码（包含示例测试码和1000个随机码）
+            const GENERATED_CODES = [
+                'DEMO2024', 'XHSCRM01', 'ACTIVATE', 'VIPUSER1', 'TESTCODE',
+                ...Array.from({ length: 995 }, (_, i) => {
+                    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+                    let code = '';
+                    for (let j = 0; j < 8; j++) {
+                        code += chars.charAt(Math.floor(Math.random() * chars.length));
+                    }
+                    return code;
+                })
+            ];
+        
+        // 默认话术模板
+        const DEFAULT_TEMPLATES = [
+            { id: '1', name: '咨询回复', content: '您好{昵称}！感谢您的咨询~ 有什么可以帮到您的吗？' },
+            { id: '2', name: '价格说明', content: '您好{昵称}，这款产品的价格是XXX元哦，性价比很高的！' },
+            { id: '3', name: '售后政策', content: '您好{昵称}，我们的售后政策是7天无理由退换，有任何问题随时联系我~' },
+            { id: '4', name: '感谢', content: '非常感谢{昵称}的支持！期待下次合作😊' },
+            { id: '5', name: '欢迎', content: '欢迎{昵称}！有什么喜欢的可以直接问我哦~' },
+            { id: '6', name: '砍价应对', content: '{昵称}，这个价格已经是很优惠的啦，而且我们的产品质量有保障~' },
+            { id: '7', name: '物流查询', content: '您好{昵称}，物流信息我帮您查一下，稍后回复您~' },
+            { id: '8', name: '退换货', content: '{昵称}您好，退换货请按照流程操作，有问题随时联系我~' },
+            { id: '9', name: '活动介绍', content: '您好{昵称}，最近我们有XXX活动，非常划算哦！' },
+            { id: '10', name: '加微信', content: '{昵称}您好，可以加我微信XXX，方便后续沟通~' }
+        ];
+
+        const defaultTags = [
+            { id: '1', name: '意向客户', color: 'tag-yellow' },
+            { id: '2', name: '已成交', color: 'tag-green' },
+            { id: '3', name: '跟进中', color: 'tag-blue' },
+            { id: '4', name: '已流失', color: 'gray' },
+            { id: '5', name: '高价值', color: 'tag-red' },
+        ];
+
+        const mockCustomers = [
+            {
+                id: '1',
+                nickname: '美妆达人小雅',
+                avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Yaya',
+                tags: ['意向客户', '跟进中'],
+                lastMessage: '这款精华液真的好用吗？适合干皮吗？',
+                lastMessageTime: '2026-05-15 10:30',
+                isRead: false,
+                messages: [
+                    { id: 'm1', content: '博主好！看了你推荐的精华液很心动', sender: 'customer', time: '2026-05-15 09:20' },
+                    { id: 'm2', content: '亲亲，这款精华液确实很好用呢~', sender: 'user', time: '2026-05-15 09:25' },
+                    { id: 'm3', content: '适合干皮吗？我是混干皮', sender: 'customer', time: '2026-05-15 10:30' },
+                ],
+                followUps: [
+                    { id: 'f1', content: '客户对精华液有兴趣，需要推荐适合干皮的产品', time: '2026-05-15 09:30' },
+                ],
+                nextFollowUp: '2026-05-16 14:00',
+            },
+            {
+                id: '2',
+                nickname: '护肤小白兔',
+                avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Rabbit',
+                tags: ['已成交'],
+                lastMessage: '收到啦！包装很好，谢谢博主～',
+                lastMessageTime: '2026-05-14 18:20',
+                isRead: true,
+                messages: [
+                    { id: 'm1', content: '博主在吗？想下单那款面霜', sender: 'customer', time: '2026-05-14 15:00' },
+                    { id: 'm2', content: '在的呢亲亲，这款面霜今天有活动哦', sender: 'user', time: '2026-05-14 15:05' },
+                    { id: 'm3', content: '好的好的，马上下单！', sender: 'customer', time: '2026-05-14 15:10' },
+                    { id: 'm4', content: '收到啦！包装很好，谢谢博主～', sender: 'customer', time: '2026-05-14 18:20' },
+                ],
+                followUps: [
+                    { id: 'f1', content: '成功成交面霜套餐，金额688元', time: '2026-05-14 16:00' },
+                    { id: 'f2', content: '客户已签收，服务满意', time: '2026-05-14 18:30' },
+                ],
+                nextFollowUp: '2026-05-20 10:00',
+            },
+            {
+                id: '3',
+                nickname: '医美爱好者Amy',
+                avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Amy',
+                tags: ['高价值', '跟进中'],
+                lastMessage: '下周想去打水光针，有什么推荐吗？',
+                lastMessageTime: '2026-05-15 11:45',
+                isRead: false,
+                messages: [
+                    { id: 'm1', content: '博主，你平时在哪里做医美项目呀？', sender: 'customer', time: '2026-05-15 11:00' },
+                    { id: 'm2', content: '亲，我一般去正规的医疗美容机构哦~', sender: 'user', time: '2026-05-15 11:30' },
+                    { id: 'm3', content: '下周想去打水光针，有什么推荐吗？', sender: 'customer', time: '2026-05-15 11:45' },
+                ],
+                followUps: [
+                    { id: 'f1', content: '高价值客户，月消费能力强', time: '2026-05-15 09:00' },
+                    { id: 'f2', content: '对医美项目感兴趣，可推荐合作机构', time: '2026-05-15 11:50' },
+                ],
+                nextFollowUp: '2026-05-16 11:00',
+            },
+            {
+                id: '4',
+                nickname: '学生党小琳',
+                avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Linda',
+                tags: ['意向客户'],
+                lastMessage: '学生党预算有限，有没有平价好物推荐？',
+                lastMessageTime: '2026-05-14 20:15',
+                isRead: true,
+                messages: [
+                    { id: 'm1', content: '博主推荐的东西都好贵啊TAT', sender: 'customer', time: '2026-05-14 20:00' },
+                    { id: 'm2', content: '学生党预算有限，有没有平价好物推荐？', sender: 'customer', time: '2026-05-14 20:15' },
+                ],
+                followUps: [
+                    { id: 'f1', content: '整理平价护肤套装推荐给她', time: '2026-05-14 20:30' },
+                ],
+            },
+            {
+                id: '5',
+                nickname: '敏感肌女王',
+                avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Queen',
+                tags: ['高价值', '已成交'],
+                lastMessage: '敏感肌修护套装用完了，效果超好再囤一套',
+                lastMessageTime: '2026-05-13 16:40',
+                isRead: true,
+                messages: [
+                    { id: 'm1', content: '博主，我是敏感肌，用什么都不会过敏', sender: 'customer', time: '2026-05-10 10:00' },
+                    { id: 'm2', content: '亲亲，可以试试这套敏感肌修护套装哦', sender: 'user', time: '2026-05-10 10:15' },
+                    { id: 'm3', content: '买了买了，期待效果', sender: 'customer', time: '2026-05-10 14:20' },
+                    { id: 'm4', content: '敏感肌修护套装用完了，效果超好再囤一套', sender: 'customer', time: '2026-05-13 16:40' },
+                ],
+                followUps: [
+                    { id: 'f1', content: '敏感肌老客户，复购率高', time: '2026-05-10 15:00' },
+                    { id: 'f2', content: '二次复购，成交金额1280元', time: '2026-05-13 17:00' },
+                ],
+                nextFollowUp: '2026-05-25 10:00',
+            },
+            {
+                id: '6',
+                nickname: '职场妈妈Linda',
+                avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Linda2',
+                tags: ['意向客户'],
+                lastMessage: '没时间护肤，有没有什么高效的产品推荐？',
+                lastMessageTime: '2026-05-14 12:30',
+                isRead: true,
+                messages: [
+                    { id: 'm1', content: '博主，每天带娃没时间护肤', sender: 'customer', time: '2026-05-14 12:00' },
+                    { id: 'm2', content: '没时间护肤，有没有什么高效的产品推荐？', sender: 'customer', time: '2026-05-14 12:30' },
+                ],
+                followUps: [
+                    { id: 'f1', content: '推荐多效合一的产品，节省时间', time: '2026-05-14 13:00' },
+                ],
+            },
+            {
+                id: '7',
+                nickname: '成分党Kevin',
+                avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Kevin',
+                tags: ['跟进中'],
+                lastMessage: '烟酰胺和熊果苷能一起用吗？',
+                lastMessageTime: '2026-05-15 09:00',
+                isRead: false,
+                messages: [
+                    { id: 'm1', content: '博主，请问烟酰胺和熊果苷能一起用吗？', sender: 'customer', time: '2026-05-15 09:00' },
+                ],
+                followUps: [
+                    { id: 'f1', content: '成分党，需要专业的产品成分分析', time: '2026-05-15 09:10' },
+                ],
+                nextFollowUp: '2026-05-15 15:00',
+            },
+            {
+                id: '8',
+                nickname: '抗衰达人王姐',
+                avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Wang',
+                tags: ['高价值', '已成交'],
+                lastMessage: '那个抗衰精华真的有效，皮肤紧致了很多',
+                lastMessageTime: '2026-05-12 14:20',
+                isRead: true,
+                messages: [
+                    { id: 'm1', content: '博主，35岁需要抗衰了吗？', sender: 'customer', time: '2026-05-11 10:00' },
+                    { id: 'm2', content: '亲亲，25岁以后就要开始抗衰了呢', sender: 'user', time: '2026-05-11 10:10' },
+                    { id: 'm3', content: '买了抗衰精华，用了一段时间', sender: 'customer', time: '2026-05-12 14:00' },
+                    { id: 'm4', content: '那个抗衰精华真的有效，皮肤紧致了很多', sender: 'customer', time: '2026-05-12 14:20' },
+                ],
+                followUps: [
+                    { id: 'f1', content: '推荐抗衰系列全套产品', time: '2026-05-11 10:30' },
+                    { id: 'f2', content: '成交抗衰精华+面霜套餐，金额1688元', time: '2026-05-11 15:00' },
+                    { id: 'f3', content: '客户反馈效果好，有复购意向', time: '2026-05-12 14:30' },
+                ],
+                nextFollowUp: '2026-05-18 10:00',
+            },
+            {
+                id: '9',
+                nickname: '祛痘小能手',
+                avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Acne',
+                tags: ['意向客户', '跟进中'],
+                lastMessage: '用了一周祛痘产品，痘痘消了很多！',
+                lastMessageTime: '2026-05-13 20:00',
+                isRead: true,
+                messages: [
+                    { id: 'm1', content: '博主我痘痘超多怎么办', sender: 'customer', time: '2026-05-10 20:00' },
+                    { id: 'm2', content: '亲亲，可以试试这套祛痘套装哦', sender: 'user', time: '2026-05-10 20:15' },
+                    { id: 'm3', content: '买了买了，期待效果', sender: 'customer', time: '2026-05-10 20:30' },
+                    { id: 'm4', content: '用了一周祛痘产品，痘痘消了很多！', sender: 'customer', time: '2026-05-13 20:00' },
+                ],
+                followUps: [
+                    { id: 'f1', content: '推荐祛痘产品套装', time: '2026-05-10 20:30' },
+                    { id: 'f2', content: '客户反馈效果好，需要推荐后续保养产品', time: '2026-05-13 20:10' },
+                ],
+                nextFollowUp: '2026-05-16 11:00',
+            },
+            {
+                id: '10',
+                nickname: '已流失用户-小雨',
+                avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Rain',
+                tags: ['已流失'],
+                lastMessage: '算了不买了，太贵了',
+                lastMessageTime: '2026-05-10 18:00',
+                isRead: true,
+                messages: [
+                    { id: 'm1', content: '博主这个产品怎么样', sender: 'customer', time: '2026-05-10 16:00' },
+                    { id: 'm2', content: '亲亲，这款产品口碑很好的呢', sender: 'user', time: '2026-05-10 16:10' },
+                    { id: 'm3', content: '多少钱呀', sender: 'customer', time: '2026-05-10 17:00' },
+                    { id: 'm4', content: '这套下来大概800多哦', sender: 'user', time: '2026-05-10 17:05' },
+                    { id: 'm5', content: '算了不买了，太贵了', sender: 'customer', time: '2026-05-10 18:00' },
+                ],
+                followUps: [
+                    { id: 'f1', content: '客户嫌贵，可以推荐平价替代款', time: '2026-05-10 18:10' },
+                    { id: 'f2', content: '多次联系未回复，标记为流失客户', time: '2026-05-13 10:00' },
+                ],
+            },
+        ];
+
+        const encryptData = (data, password) => {
+            return CryptoJS.AES.encrypt(JSON.stringify(data), password).toString();
+        };
+
+        const decryptData = (encryptedData, password) => {
+            try {
+                const bytes = CryptoJS.AES.decrypt(encryptedData, password);
+                return JSON.parse(bytes.toString(CryptoJS.enc.Utf8));
+            } catch (e) {
+                return null;
+            }
+        };
+
+        const hashPassword = (password) => {
+            return CryptoJS.SHA256(password).toString();
+        };
+
+        const getCustomers = (password) => {
+            const data = localStorage.getItem(STORAGE_KEY);
+            if (!data) return [];
+            return decryptData(data, password) || [];
+        };
+
+        const saveCustomers = (customers, password) => {
+            localStorage.setItem(STORAGE_KEY, encryptData(customers, password));
+        };
+
+        const getTags = (password) => {
+            const data = localStorage.getItem(TAGS_KEY);
+            if (!data) return defaultTags;
+            return decryptData(data, password) || defaultTags;
+        };
+
+        const saveTags = (tags, password) => {
+            localStorage.setItem(TAGS_KEY, encryptData(tags, password));
+        };
+
+        const initStorage = (customers, password) => {
+            if (!localStorage.getItem(STORAGE_KEY)) {
+                saveCustomers(customers, password);
+            }
+            if (!localStorage.getItem(TAGS_KEY)) {
+                saveTags(defaultTags, password);
+            }
+        };
+
+        const setPassword = (password) => {
+            localStorage.setItem(PASSWORD_KEY, hashPassword(password));
+        };
+
+        const verifyPassword = (password) => {
+            const storedHash = localStorage.getItem(PASSWORD_KEY);
+            return storedHash === hashPassword(password);
+        };
+
+        const hasPassword = () => {
+            return !!localStorage.getItem(PASSWORD_KEY);
+        };
+
+        const showNotification = (customer) => {
+            if (Notification.permission === 'granted') {
+                new Notification('小红客 - 跟进提醒', {
+                    body: `该跟进客户「${customer.nickname}」了！`,
+                    icon: '📕'
+                });
+            } else if (Notification.permission !== 'denied') {
+                Notification.requestPermission();
+            }
+        };
+
+        const checkReminders = (customers) => {
+            const now = new Date();
+            customers.forEach(customer => {
+                if (customer.nextFollowUp) {
+                    const followUpTime = new Date(customer.nextFollowUp);
+                    const timeDiff = followUpTime.getTime() - now.getTime();
+                    if (timeDiff <= 0 && timeDiff > -60000) {
+                        showNotification(customer);
+                    }
+                }
+            });
+        };
+
+        const exportToExcel = (customers) => {
+            const exportData = customers.map(customer => ({
+                '客户昵称': customer.nickname,
+                '标签': customer.tags.join(', '),
+                '最后消息': customer.lastMessage,
+                '最后联系时间': customer.lastMessageTime,
+                '下次跟进时间': customer.nextFollowUp || '未设置',
+                '跟进记录数': customer.followUps.length,
+                '成交状态': customer.tags.includes('已成交') ? '已成交' : '未成交',
+            }));
+
+            const worksheet = XLSX.utils.json_to_sheet(exportData);
+            const workbook = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(workbook, worksheet, '客户列表');
+            const fileName = `客户列表_${new Date().toLocaleDateString('zh-CN').replace(/\//g, '-')}.xlsx`;
+            XLSX.writeFile(workbook, fileName);
+        };
+
+        const createBackup = (customers, tags) => {
+            const backup = {
+                version: '1.0',
+                timestamp: new Date().toISOString(),
+                customers,
+                tags
+            };
+            return JSON.stringify(backup, null, 2);
+        };
+
+        const restoreBackup = (backupJson) => {
+            try {
+                const backup = JSON.parse(backupJson);
+                if (!backup.customers || !backup.tags) {
+                    return { success: false, error: '无效的备份文件格式' };
+                }
+                return { success: true, data: backup };
+            } catch (e) {
+                return { success: false, error: '备份文件解析失败' };
+            }
+        };
+
+        const checkBackupReminder = () => {
+            const lastBackup = localStorage.getItem(BACKUP_KEY);
+            if (!lastBackup) return true;
+            const lastBackupDate = new Date(lastBackup);
+            const now = new Date();
+            const diffDays = (now - lastBackupDate) / (1000 * 60 * 60 * 24);
+            return diffDays >= 7;
+        };
+
+        const updateBackupTimestamp = () => {
+            localStorage.setItem(BACKUP_KEY, new Date().toISOString());
+        };
+
+        // 获取激活状态
+        const getActivationStatus = () => {
+            const status = localStorage.getItem(ACTIVATION_KEY);
+            return status ? JSON.parse(status) : { isActivated: false, code: null };
+        };
+
+        // 保存激活状态
+        const saveActivationStatus = (status) => {
+            localStorage.setItem(ACTIVATION_KEY, JSON.stringify(status));
+        };
+
+        // 验证激活码
+        const verifyActivationCode = (code) => {
+            return GENERATED_CODES.includes(code.toUpperCase());
+        };
+
+        // 获取设置
+        const getSettings = (password) => {
+            const data = localStorage.getItem(SETTINGS_KEY);
+            if (!data) return { apiKey: '', apiUrl: 'https://api.openai.com/v1/chat/completions' };
+            const decrypted = decryptData(data, password);
+            return decrypted || { apiKey: '', apiUrl: 'https://api.openai.com/v1/chat/completions' };
+        };
+
+        // 保存设置
+        const saveSettings = (settings, password) => {
+            localStorage.setItem(SETTINGS_KEY, encryptData(settings, password));
+        };
+
+        // 获取模板
+        const getTemplates = (password) => {
+            const data = localStorage.getItem(TEMPLATES_KEY);
+            if (!data) return DEFAULT_TEMPLATES;
+            const decrypted = decryptData(data, password);
+            return decrypted || DEFAULT_TEMPLATES;
+        };
+
+        // 保存模板
+        const saveTemplates = (templates, password) => {
+            localStorage.setItem(TEMPLATES_KEY, encryptData(templates, password));
+        };
+
+        // 替换模板变量
+        const replaceTemplateVariables = (template, nickname) => {
+            return template.replace(/\{昵称\}/g, nickname);
+        };
+
+        // 复制到剪贴板
+        const copyToClipboard = async (text) => {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch (err) {
+                console.error('复制失败:', err);
+                return false;
+            }
+        };
+
+        // AI 生成回复
+        const generateAIReply = async (customer, settings) => {
+            if (!settings.apiKey) {
+                throw new Error('请先配置 API Key');
+            }
+
+            const messages = [
+                {
+                    role: 'system',
+                    content: '你是一个专业的小红书客服助手，需要根据客户的聊天记录、标签和信息，生成友好、专业的回复。回复要简洁、亲切，符合小红书的风格。'
+                },
+                {
+                    role: 'user',
+                    content: `客户昵称：${customer.nickname}\n客户标签：${customer.tags.join(', ')}\n\n聊天记录：\n${customer.messages.map(m => `${m.sender === 'user' ? '我' : '客户'}：${m.content}`).join('\n')}\n\n请生成一条合适的回复：`
+                }
+            ];
+
+            const response = await fetch(settings.apiUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${settings.apiKey}`
+                },
+                body: JSON.stringify({
+                    model: 'gpt-3.5-turbo',
+                    messages: messages,
+                    temperature: 0.7
+                })
+            });
+
+            if (!response.ok) {
+                throw new Error('API 请求失败');
+            }
+
+            const data = await response.json();
+            return data.choices[0].message.content.trim();
+        };
+
+        const PasswordScreen = ({ onUnlock, onSetPassword }) => {
+            const [password, setPassword] = useState('');
+            const [confirmPassword, setConfirmPassword] = useState('');
+            const [isSetting, setIsSetting] = useState(!hasPassword());
+            const [error, setError] = useState('');
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                setError('');
+
+                if (isSetting) {
+                    if (!password) {
+                        setError('请输入密码');
+                        return;
+                    }
+                    if (password !== confirmPassword) {
+                        setError('两次输入的密码不一致');
+                        return;
+                    }
+                    if (password.length < 4) {
+                        setError('密码至少需要4位');
+                        return;
+                    }
+                    setPassword(password);
+                    initStorage(mockCustomers, password);
+                    onSetPassword(password);
+                } else {
+                    if (!verifyPassword(password)) {
+                        setError('密码错误');
+                        return;
+                    }
+                    onUnlock(password);
+                }
+            };
+
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-xhs-pink to-white flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl shadow-xl p-8 w-full max-w-md fade-in">
+                        <div className="text-center mb-8">
+                            <div className="text-6xl mb-4">📕</div>
+                            <h1 className="text-2xl font-bold text-gray-900">小红客</h1>
+                            <p className="text-gray-500 mt-2">博主专属CRM系统</p>
+                        </div>
+                        <form onSubmit={handleSubmit} className="space-y-4">
+                            {isSetting && (
+                                <p className="text-sm text-gray-600 text-center">
+                                    首次使用，请设置访问密码
+                                </p>
+                            )}
+                            <div>
+                                <input
+                                    type="password"
+                                    placeholder={isSetting ? '设置密码' : '请输入密码'}
+                                    value={password}
+                                    onChange={(e) => setPassword(e.target.value)}
+                                    className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red text-lg"
+                                    autoFocus
+                                />
+                            </div>
+                            {isSetting && (
+                                <div>
+                                    <input
+                                        type="password"
+                                        placeholder="确认密码"
+                                        value={confirmPassword}
+                                        onChange={(e) => setConfirmPassword(e.target.value)}
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red text-lg"
+                                    />
+                                </div>
+                            )}
+                            {error && (
+                                <p className="text-red-500 text-sm text-center">{error}</p>
+                            )}
+                            <button
+                                type="submit"
+                                className="w-full py-3 bg-xhs-red text-white rounded-xl font-medium hover:bg-red-600 transition-colors text-lg"
+                            >
+                                {isSetting ? '设置密码并进入' : '解锁'}
+                            </button>
+                        </form>
+                        {!isSetting && hasPassword() && (
+                            <p className="text-center mt-4 text-sm text-gray-400">
+                                提示：忘记密码需要清除浏览器数据
+                            </p>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        const BackupModal = ({ isOpen, onClose, customers, tags, onBackup, onRestore }) => {
+            const [backupFile, setBackupFile] = useState(null);
+            const fileInputRef = useRef(null);
+
+            if (!isOpen) return null;
+
+            const handleDownloadBackup = () => {
+                const backupData = createBackup(customers, tags);
+                const blob = new Blob([backupData], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `xiaohongke_backup_${new Date().toISOString().slice(0, 10)}.json`;
+                a.click();
+                URL.revokeObjectURL(url);
+                updateBackupTimestamp();
+                onBackup();
+                onClose();
+            };
+
+            const handleFileChange = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    setBackupFile(file);
+                }
+            };
+
+            const handleRestoreBackup = () => {
+                if (!backupFile) return;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const result = restoreBackup(e.target.result);
+                    if (result.success) {
+                        onRestore(result.data);
+                        updateBackupTimestamp();
+                        onClose();
+                    } else {
+                        alert(result.error);
+                    }
+                };
+                reader.readAsText(backupFile);
+            };
+
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop">
+                    <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-md mx-4 fade-in">
+                        <h2 className="text-xl font-bold text-gray-900 mb-6 flex items-center gap-2">
+                            💾 备份与恢复
+                        </h2>
+                        <div className="space-y-4">
+                            <div className="p-4 bg-xhs-pink rounded-xl">
+                                <h3 className="font-medium text-gray-900 mb-2">备份数据</h3>
+                                <p className="text-sm text-gray-600 mb-3">
+                                    将所有客户数据和标签导出为JSON文件
+                                </p>
+                                <button
+                                    onClick={handleDownloadBackup}
+                                    className="w-full py-2 bg-xhs-red text-white rounded-lg font-medium hover:bg-red-600 transition-colors"
+                                >
+                                    📥 下载备份文件
+                                </button>
+                            </div>
+                            <div className="p-4 bg-gray-50 rounded-xl">
+                                <h3 className="font-medium text-gray-900 mb-2">恢复数据</h3>
+                                <p className="text-sm text-gray-600 mb-3">
+                                    从备份文件恢复数据（将覆盖当前数据）
+                                </p>
+                                <input
+                                    ref={fileInputRef}
+                                    type="file"
+                                    accept=".json"
+                                    onChange={handleFileChange}
+                                    className="hidden"
+                                />
+                                <button
+                                    onClick={() => fileInputRef.current?.click()}
+                                    className="w-full py-2 bg-white border border-gray-200 text-gray-700 rounded-lg font-medium hover:bg-gray-100 transition-colors mb-2"
+                                >
+                                    📁 选择备份文件
+                                </button>
+                                {backupFile && (
+                                    <>
+                                        <p className="text-sm text-gray-600 mb-2">
+                                            已选择: {backupFile.name}
+                                        </p>
+                                        <button
+                                            onClick={handleRestoreBackup}
+                                            className="w-full py-2 bg-orange-500 text-white rounded-lg font-medium hover:bg-orange-600 transition-colors"
+                                        >
+                                            ⚠️ 恢复数据
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                        <button
+                            onClick={onClose}
+                            className="w-full mt-6 py-2 bg-gray-100 text-gray-700 rounded-lg font-medium hover:bg-gray-200 transition-colors"
+                        >
+                            关闭
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        const BatchOperationsBar = ({ selectedCount, onClearSelection, onBatchTag, onBatchDelete, onBatchExport, tags }) => {
+            const [showTagSelector, setShowTagSelector] = useState(false);
+
+            if (selectedCount === 0) return null;
+
+            return (
+                <div className="bg-xhs-pink border-b border-xhs-red/20 p-3 flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                        <span className="text-sm font-medium text-gray-700">
+                            已选择 {selectedCount} 个客户
+                        </span>
+                        <button
+                            onClick={onClearSelection}
+                            className="text-sm text-gray-500 hover:text-gray-700"
+                        >
+                            取消选择
+                        </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <div className="relative">
+                            <button
+                                onClick={() => setShowTagSelector(!showTagSelector)}
+                                className="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors"
+                            >
+                                🏷️ 批量打标签
+                            </button>
+                            {showTagSelector && (
+                                <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 py-2 z-20">
+                                    {tags.map(tag => (
+                                        <button
+                                            key={tag.id}
+                                            onClick={() => {
+                                                onBatchTag(tag.name);
+                                                setShowTagSelector(false);
+                                            }}
+                                            className="w-full px-4 py-2 text-sm text-left hover:bg-gray-50"
+                                        >
+                                            {tag.name}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                        <button
+                            onClick={onBatchExport}
+                            className="px-4 py-2 bg-blue-500 text-white rounded-lg text-sm font-medium hover:bg-blue-600 transition-colors"
+                        >
+                            📥 批量导出
+                        </button>
+                        <button
+                            onClick={onBatchDelete}
+                            className="px-4 py-2 bg-red-500 text-white rounded-lg text-sm font-medium hover:bg-red-600 transition-colors"
+                        >
+                            🗑️ 批量删除
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        const Sidebar = ({ currentFilter, onFilterChange, statistics, onOpenBackup, customerCount, isActivated }) => {
+            const menuItems = [
+                { id: 'all', icon: '💬', label: '全部私信', count: statistics.total },
+                { id: 'pending', icon: '⏰', label: '待跟进', count: statistics.pending },
+                { id: 'dealt', icon: '✅', label: '已成交', count: statistics.dealt },
+                { id: 'statistics', icon: '📊', label: '数据统计', count: null },
+                { id: 'settings', icon: '⚙️', label: '设置', count: null },
+            ];
+
+            return (
+                <div className="w-48 bg-white border-r border-gray-200 flex flex-col">
+                    <div className="p-4 border-b border-gray-200">
+                        <h1 className="text-xl font-bold text-xhs-red flex items-center gap-2">
+                            <span className="text-2xl">📕</span>
+                            小红客
+                        </h1>
+                        <p className="text-xs text-gray-400 mt-1">博主专属CRM</p>
+                    </div>
+                    <nav className="flex-1 p-3">
+                        <ul className="space-y-1">
+                            {menuItems.map(item => (
+                                <li key={item.id}>
+                                    <button
+                                        onClick={() => onFilterChange(item.id)}
+                                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg transition-all duration-200 ${
+                                            currentFilter === item.id
+                                                ? 'bg-xhs-red text-white shadow-md'
+                                                : 'text-gray-600 hover:bg-gray-100'
+                                        }`}
+                                    >
+                                        <span className="flex items-center gap-3">
+                                            <span className="text-lg">{item.icon}</span>
+                                            <span className="font-medium">{item.label}</span>
+                                        </span>
+                                        {item.count !== null && (
+                                            <span className={`text-xs px-2 py-0.5 rounded-full ${
+                                                currentFilter === item.id
+                                                    ? 'bg-white/20 text-white'
+                                                    : 'bg-gray-100 text-gray-500'
+                                            }`}>
+                                                {item.count}
+                                            </span>
+                                        )}
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    </nav>
+                    <div className="p-4 border-t border-gray-200">
+                        <div className={`rounded-xl p-4 ${isActivated ? 'bg-gradient-to-br from-green-500 to-emerald-600' : 'bg-gradient-to-br from-xhs-red to-pink-400'} text-white`}>
+                            {isActivated ? (
+                                <>
+                                    <p className="text-xs opacity-80 mb-1">🎉 已激活</p>
+                                    <p className="text-lg font-bold">无限客户</p>
+                                </>
+                            ) : (
+                                <>
+                                    <p className="text-xs opacity-80 mb-1">免费版</p>
+                                    <p className="text-2xl font-bold">{customerCount}/{FREE_LIMIT}</p>
+                                    <p className="text-xs opacity-80 mt-2">已使用客户数</p>
+                                </>
+                            )}
+                        </div>
+                    </div>
+                    <div className="p-4 border-t border-gray-200">
+                        <div className="bg-gradient-to-br from-xhs-red to-pink-400 rounded-xl p-4 text-white">
+                            <p className="text-xs opacity-80 mb-1">高价值客户</p>
+                            <p className="text-3xl font-bold">{statistics.highValue}</p>
+                            <p className="text-xs opacity-80 mt-2">💎 重点关注</p>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const CustomerList = ({ customers, selectedCustomer, onSelectCustomer, searchKeyword, onSearchChange, tags, selectedTagFilter, onTagFilterChange, onExport, selectedCustomerIds, onToggleSelect, onToggleSelectAll }) => {
+            const getTagColor = (tagName) => {
+                const colorMap = {
+                    '已成交': 'bg-green-100 text-green-700',
+                    '跟进中': 'bg-blue-100 text-blue-700',
+                    '高价值': 'bg-red-100 text-red-700',
+                    '意向客户': 'bg-yellow-100 text-yellow-700',
+                    '已流失': 'bg-gray-100 text-gray-600',
+                };
+                return colorMap[tagName] || 'bg-gray-100 text-gray-600';
+            };
+
+            const formatTime = (timeStr) => {
+                const time = new Date(timeStr);
+                const now = new Date();
+                const diffMs = now.getTime() - time.getTime();
+                const diffMins = Math.floor(diffMs / 60000);
+                const diffHours = Math.floor(diffMs / 3600000);
+                const diffDays = Math.floor(diffMs / 86400000);
+
+                if (diffMins < 1) return '刚刚';
+                if (diffMins < 60) return `${diffMins}分钟前`;
+                if (diffHours < 24) return `${diffHours}小时前`;
+                if (diffDays < 7) return `${diffDays}天前`;
+                return time.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
+            };
+
+            const allSelected = customers.length > 0 && customers.every(c => selectedCustomerIds.includes(c.id));
+
+            return (
+                <div className="w-80 bg-white border-r border-gray-200 flex flex-col">
+                    <div className="p-4 border-b border-gray-100 space-y-3">
+                        <div className="flex items-center gap-3">
+                            <button
+                                onClick={onToggleSelectAll}
+                                className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${
+                                    allSelected ? 'bg-xhs-red border-xhs-red text-white' : 'border-gray-300 hover:border-xhs-red'
+                                }`}
+                            >
+                                {allSelected && '✓'}
+                            </button>
+                            <span className="text-sm text-gray-500">全选</span>
+                        </div>
+                        <div className="relative">
+                            <input
+                                type="text"
+                                placeholder="🔍 搜索客户..."
+                                value={searchKeyword}
+                                onChange={(e) => onSearchChange(e.target.value)}
+                                className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red transition-all"
+                            />
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                            <button
+                                onClick={() => onTagFilterChange(null)}
+                                className={`px-2.5 py-1 text-xs rounded-full transition-all ${
+                                    selectedTagFilter === null
+                                        ? 'bg-xhs-red text-white'
+                                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                }`}
+                            >
+                                全部
+                            </button>
+                            {tags.map(tag => (
+                                <button
+                                    key={tag.id}
+                                    onClick={() => onTagFilterChange(tag.name === selectedTagFilter ? null : tag.name)}
+                                    className={`px-2.5 py-1 text-xs rounded-full transition-all ${
+                                        selectedTagFilter === tag.name
+                                            ? 'bg-xhs-red text-white'
+                                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                    }`}
+                                >
+                                    {tag.name}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                    <div className="flex-1 overflow-y-auto">
+                        <div className="p-2">
+                            {customers.length === 0 ? (
+                                <div className="text-center py-12 text-gray-400">
+                                    <p>暂无客户</p>
+                                </div>
+                            ) : (
+                                customers.map(customer => (
+                                    <div
+                                        key={customer.id}
+                                        className={`p-3 mb-2 rounded-xl cursor-pointer transition-all duration-200 ${
+                                            selectedCustomer?.id === customer.id
+                                                ? 'bg-xhs-pink border-l-4 border-xhs-red'
+                                                : 'hover:bg-gray-50 border-l-4 border-transparent'
+                                        }`}
+                                    >
+                                        <div className="flex items-start gap-3">
+                                            <button
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    onToggleSelect(customer.id);
+                                                }}
+                                                className={`mt-2 w-5 h-5 rounded border flex items-center justify-center transition-colors flex-shrink-0 ${
+                                                    selectedCustomerIds.includes(customer.id)
+                                                        ? 'bg-xhs-red border-xhs-red text-white'
+                                                        : 'border-gray-300 hover:border-xhs-red'
+                                                }`}
+                                            >
+                                                {selectedCustomerIds.includes(customer.id) && '✓'}
+                                            </button>
+                                            <div className="relative flex-shrink-0">
+                                                <img
+                                                    src={customer.avatar}
+                                                    alt={customer.nickname}
+                                                    className="w-12 h-12 rounded-full object-cover ring-2 ring-gray-100"
+                                                />
+                                                {!customer.isRead && (
+                                                    <span className="absolute -top-1 -right-1 w-3 h-3 bg-xhs-red rounded-full border-2 border-white"></span>
+                                                )}
+                                            </div>
+                                            <div 
+                                                className="flex-1 min-w-0"
+                                                onClick={() => onSelectCustomer(customer)}
+                                            >
+                                                <div className="flex items-center justify-between mb-1">
+                                                    <h3 className={`font-semibold text-sm truncate ${!customer.isRead ? 'text-gray-900' : 'text-gray-700'}`}>
+                                                        {customer.nickname}
+                                                    </h3>
+                                                    <span className="text-xs text-gray-400 flex-shrink-0 ml-2">
+                                                        {formatTime(customer.lastMessageTime)}
+                                                    </span>
+                                                </div>
+                                                <p className="text-xs text-gray-500 truncate mb-1.5">
+                                                    {customer.lastMessage}
+                                                </p>
+                                                <div className="flex flex-wrap gap-1">
+                                                    {customer.tags.slice(0, 3).map(tag => (
+                                                        <span key={tag} className={`px-2 py-0.5 text-xs rounded-full ${getTagColor(tag)}`}>
+                                                            {tag}
+                                                        </span>
+                                                    ))}
+                                                    {customer.tags.length > 3 && (
+                                                        <span className="px-2 py-0.5 text-xs rounded-full bg-gray-100 text-gray-500">
+                                                            +{customer.tags.length - 3}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                    <div className="p-3 border-t border-gray-100 bg-gray-50">
+                        <button
+                            onClick={onExport}
+                            className="w-full py-2.5 bg-xhs-red text-white rounded-lg font-medium hover:bg-red-600 transition-colors flex items-center justify-center gap-2 shadow-sm"
+                        >
+                            <span>📥</span>
+                            导出客户列表
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        const CustomerDetail = ({ customer, tags, onUpdateTags, onAddFollowUp, onSetNextFollowUp, onAddMessage, allCustomers, onCustomerSelect, templates, onUpdateTemplates, settings }) => {
+            const [activeTab, setActiveTab] = useState('chat');
+            const [newMessage, setNewMessage] = useState('');
+            const [newFollowUp, setNewFollowUp] = useState('');
+            const [showTagSelector, setShowTagSelector] = useState(false);
+            const [showDatePicker, setShowDatePicker] = useState(false);
+            const [followUpDate, setFollowUpDate] = useState('');
+            const [followUpTime, setFollowUpTime] = useState('');
+            const [aiReply, setAiReply] = useState('');
+            const [isAiGenerating, setIsAiGenerating] = useState(false);
+            const [showEditTemplate, setShowEditTemplate] = useState(null);
+            const [editTemplateName, setEditTemplateName] = useState('');
+            const [editTemplateContent, setEditTemplateContent] = useState('');
+            const [showAddTemplate, setShowAddTemplate] = useState(false);
+            const [newTemplateName, setNewTemplateName] = useState('');
+            const [newTemplateContent, setNewTemplateContent] = useState('');
+            const messagesEndRef = useRef(null);
+
+            useEffect(() => {
+                messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }, [customer.messages, activeTab]);
+
+            const handleSendMessage = () => {
+                if (newMessage.trim()) {
+                    onAddMessage(customer.id, newMessage.trim());
+                    setNewMessage('');
+                }
+            };
+
+            const handleAddFollowUp = () => {
+                if (newFollowUp.trim()) {
+                    onAddFollowUp(customer.id, newFollowUp.trim());
+                    setNewFollowUp('');
+                }
+            };
+
+            const handleTagToggle = (tagName) => {
+                const newTags = customer.tags.includes(tagName)
+                    ? customer.tags.filter(t => t !== tagName)
+                    : [...customer.tags, tagName];
+                onUpdateTags(customer.id, newTags);
+            };
+
+            const handleSetFollowUp = () => {
+                if (followUpDate && followUpTime) {
+                    const dateTime = `${followUpDate} ${followUpTime}`;
+                    onSetNextFollowUp(customer.id, dateTime);
+                    setShowDatePicker(false);
+                    setFollowUpDate('');
+                    setFollowUpTime('');
+                }
+            };
+
+            const getTagStyle = (tagName) => {
+                const styleMap = {
+                    '已成交': { bg: 'bg-green-50', text: 'text-green-700', border: 'border-green-200' },
+                    '跟进中': { bg: 'bg-blue-50', text: 'text-blue-700', border: 'border-blue-200' },
+                    '高价值': { bg: 'bg-red-50', text: 'text-red-700', border: 'border-red-200' },
+                    '意向客户': { bg: 'bg-yellow-50', text: 'text-yellow-700', border: 'border-yellow-200' },
+                    '已流失': { bg: 'bg-gray-100', text: 'text-gray-600', border: 'border-gray-300' },
+                };
+                return styleMap[tagName] || { bg: 'bg-gray-50', text: 'text-gray-700', border: 'border-gray-200' };
+            };
+
+            const useTemplate = (template) => {
+                const content = replaceTemplateVariables(template.content, customer.nickname);
+                setNewMessage(content);
+            };
+
+            const copyTemplate = async (template) => {
+                const content = replaceTemplateVariables(template.content, customer.nickname);
+                const success = await copyToClipboard(content);
+                if (success) {
+                    alert('已复制到剪贴板！');
+                }
+            };
+
+            const handleEditTemplate = (template) => {
+                setShowEditTemplate(template.id);
+                setEditTemplateName(template.name);
+                setEditTemplateContent(template.content);
+            };
+
+            const saveEditedTemplate = (templateId) => {
+                const newTemplates = templates.map(t => 
+                    t.id === templateId 
+                        ? { ...t, name: editTemplateName, content: editTemplateContent }
+                        : t
+                );
+                onUpdateTemplates(newTemplates);
+                setShowEditTemplate(null);
+            };
+
+            const deleteTemplate = (templateId) => {
+                if (confirm('确定要删除这个模板吗？')) {
+                    const newTemplates = templates.filter(t => t.id !== templateId);
+                    onUpdateTemplates(newTemplates);
+                }
+            };
+
+            const addNewTemplate = () => {
+                if (!newTemplateName.trim() || !newTemplateContent.trim()) return;
+                const newTemplate = {
+                    id: Date.now().toString(),
+                    name: newTemplateName.trim(),
+                    content: newTemplateContent.trim()
+                };
+                onUpdateTemplates([...templates, newTemplate]);
+                setShowAddTemplate(false);
+                setNewTemplateName('');
+                setNewTemplateContent('');
+            };
+
+            const doGenerateAIReply = async () => {
+                if (!settings.apiKey) {
+                    alert('请先在设置中配置 API Key');
+                    return;
+                }
+                setIsAiGenerating(true);
+                try {
+                    const reply = await generateAIReply(customer, settings);
+                    setAiReply(reply);
+                } catch (error) {
+                    alert('生成回复失败：' + error.message);
+                } finally {
+                    setIsAiGenerating(false);
+                }
+            };
+
+            const useAIReply = () => {
+                setNewMessage(aiReply);
+            };
+
+            const copyAIReply = async () => {
+                const success = await copyToClipboard(aiReply);
+                if (success) {
+                    alert('已复制到剪贴板！');
+                }
+            };
+
+            return (
+                <div className="flex-1 flex flex-col bg-gray-50 overflow-hidden">
+                    <div className="bg-white border-b border-gray-200 p-4">
+                        <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-4">
+                                <img
+                                    src={customer.avatar}
+                                    alt={customer.nickname}
+                                    className="w-14 h-14 rounded-full object-cover ring-2 ring-xhs-red/20"
+                                />
+                                <div>
+                                    <h2 className="text-lg font-bold text-gray-900">{customer.nickname}</h2>
+                                    <div className="flex items-center gap-2 mt-1 flex-wrap">
+                                        {customer.tags.map(tag => {
+                                            const style = getTagStyle(tag);
+                                            return (
+                                                <span key={tag} className={`px-2.5 py-1 text-xs rounded-full border ${style.bg} ${style.text} ${style.border}`}>
+                                                    {tag}
+                                                </span>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <div className="relative">
+                                    <button
+                                        onClick={() => setShowTagSelector(!showTagSelector)}
+                                        className="px-4 py-2 text-sm bg-white border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors flex items-center gap-2"
+                                    >
+                                        🏷️ 打标签
+                                    </button>
+                                    {showTagSelector && (
+                                        <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 py-2 z-10">
+                                            {tags.map(tag => (
+                                                <button
+                                                    key={tag.id}
+                                                    onClick={() => handleTagToggle(tag.name)}
+                                                    className={`w-full px-4 py-2 text-sm text-left hover:bg-gray-50 flex items-center justify-between ${
+                                                        customer.tags.includes(tag.name) ? 'bg-xhs-pink' : ''
+                                                    }`}
+                                                >
+                                                    <span>{tag.name}</span>
+                                                    {customer.tags.includes(tag.name) && <span className="text-xhs-red">✓</span>}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="relative">
+                                    <button
+                                        onClick={() => setShowDatePicker(!showDatePicker)}
+                                        className={`px-4 py-2 text-sm rounded-lg flex items-center gap-2 transition-colors ${
+                                            customer.nextFollowUp
+                                                ? 'bg-green-50 text-green-700 border border-green-200'
+                                                : 'bg-white border border-gray-200 hover:bg-gray-50'
+                                        }`}
+                                    >
+                                        ⏰ {customer.nextFollowUp ? '已设置' : '设置跟进'}
+                                    </button>
+                                    {showDatePicker && (
+                                        <div className="absolute right-0 mt-2 bg-white rounded-lg shadow-lg border border-gray-200 p-4 z-10 w-64">
+                                            <div className="space-y-3">
+                                                <div>
+                                                    <label className="text-xs text-gray-500 mb-1 block">日期</label>
+                                                    <input
+                                                        type="date"
+                                                        value={followUpDate}
+                                                        onChange={(e) => setFollowUpDate(e.target.value)}
+                                                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-xhs-red"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="text-xs text-gray-500 mb-1 block">时间</label>
+                                                    <input
+                                                        type="time"
+                                                        value={followUpTime}
+                                                        onChange={(e) => setFollowUpTime(e.target.value)}
+                                                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-xhs-red"
+                                                    />
+                                                </div>
+                                                <div className="flex gap-2">
+                                                    <button
+                                                        onClick={handleSetFollowUp}
+                                                        className="flex-1 py-2 bg-xhs-red text-white rounded-lg text-sm hover:bg-red-600 transition-colors"
+                                                    >
+                                                        确认
+                                                    </button>
+                                                    <button
+                                                        onClick={() => setShowDatePicker(false)}
+                                                        className="flex-1 py-2 bg-gray-100 text-gray-700 rounded-lg text-sm hover:bg-gray-200 transition-colors"
+                                                    >
+                                                        取消
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                        {customer.nextFollowUp && (
+                            <div className="mt-3 px-3 py-2 bg-green-50 rounded-lg border border-green-200 text-sm text-green-700">
+                                📅 下次跟进时间：{customer.nextFollowUp}
+                            </div>
+                        )}
+                    </div>
+                    <div className="flex-1 flex overflow-hidden">
+                        <div className="flex-1 flex flex-col bg-white m-4 rounded-xl shadow-sm overflow-hidden">
+                            <div className="flex border-b border-gray-100">
+                                <button
+                                    onClick={() => setActiveTab('chat')}
+                                    className={`flex-1 px-6 py-3 text-sm font-medium transition-colors ${
+                                        activeTab === 'chat'
+                                            ? 'text-xhs-red border-b-2 border-xhs-red'
+                                            : 'text-gray-500 hover:text-gray-700'
+                                    }`}
+                                >
+                                    💬 聊天记录
+                                </button>
+                                <button
+                                    onClick={() => setActiveTab('followUp')}
+                                    className={`flex-1 px-6 py-3 text-sm font-medium transition-colors ${
+                                        activeTab === 'followUp'
+                                            ? 'text-xhs-red border-b-2 border-xhs-red'
+                                            : 'text-gray-500 hover:text-gray-700'
+                                    }`}
+                                >
+                                    📝 跟进记录 ({customer.followUps.length})
+                                </button>
+                            </div>
+                            <div className="flex-1 overflow-y-auto p-4">
+                                {activeTab === 'chat' ? (
+                                    <div className="space-y-4">
+                                        {customer.messages.map(message => (
+                                            <div key={message.id} className={`flex ${message.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                                <div className={`max-w-md px-4 py-3 rounded-2xl ${
+                                                    message.sender === 'user'
+                                                        ? 'bg-xhs-red text-white rounded-br-md'
+                                                        : 'bg-gray-100 text-gray-800 rounded-bl-md'
+                                                }`}>
+                                                    <p className="text-sm">{message.content}</p>
+                                                    <p className={`text-xs mt-1 ${message.sender === 'user' ? 'text-white/70' : 'text-gray-400'}`}>
+                                                        {message.time}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        ))}
+                                        <div ref={messagesEndRef} />
+                                    </div>
+                                ) : (
+                                    <div className="space-y-3">
+                                        {customer.followUps.length === 0 ? (
+                                            <div className="text-center py-8 text-gray-400">
+                                                <p>暂无跟进记录</p>
+                                            </div>
+                                        ) : (
+                                            customer.followUps.map(followUp => (
+                                                <div key={followUp.id} className="p-4 bg-gray-50 rounded-xl border-l-4 border-xhs-red">
+                                                    <p className="text-sm text-gray-800">{followUp.content}</p>
+                                                    <p className="text-xs text-gray-400 mt-2">{followUp.time}</p>
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                            <div className="p-4 border-t border-gray-100 bg-gray-50">
+                                {activeTab === 'chat' ? (
+                                    <div className="flex gap-2">
+                                        <input
+                                            type="text"
+                                            value={newMessage}
+                                            onChange={(e) => setNewMessage(e.target.value)}
+                                            onKeyPress={(e) => e.key === 'Enter' && handleSendMessage()}
+                                            placeholder="输入回复内容..."
+                                            className="flex-1 px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red"
+                                        />
+                                        <button
+                                            onClick={handleSendMessage}
+                                            className="px-6 py-3 bg-xhs-red text-white rounded-xl font-medium hover:bg-red-600 transition-colors"
+                                        >
+                                            发送
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-3">
+                                        <textarea
+                                            value={newFollowUp}
+                                            onChange={(e) => setNewFollowUp(e.target.value)}
+                                            placeholder="记录跟进内容..."
+                                            rows={3}
+                                            className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red resize-none"
+                                        />
+                                        <button
+                                            onClick={handleAddFollowUp}
+                                            className="px-6 py-3 bg-xhs-red text-white rounded-xl font-medium hover:bg-red-600 transition-colors"
+                                        >
+                                            添加跟进记录
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                        <div className="w-80 bg-white m-4 ml-0 rounded-xl shadow-sm border border-gray-200 p-4 overflow-y-auto">
+                            <div className="flex border-b border-gray-100 mb-4">
+                                <button 
+                                    className="flex-1 pb-2 text-sm font-medium border-b-2 border-xhs-red text-xhs-red"
+                                >
+                                    💬 智能回复
+                                </button>
+                            </div>
+
+                            <div className="space-y-4 mb-4">
+                                <div className="flex items-center justify-between">
+                                    <h3 className="font-medium text-gray-900">话术模板</h3>
+                                    <button 
+                                        onClick={() => setShowAddTemplate(true)}
+                                        className="text-xs text-xhs-red hover:underline"
+                                    >
+                                        + 添加
+                                    </button>
+                                </div>
+                                
+                                <div className="space-y-2">
+                                    {templates.map(template => (
+                                        <div key={template.id} className="border border-gray-200 rounded-lg p-3">
+                                            {showEditTemplate === template.id ? (
+                                                <div className="space-y-2">
+                                                    <input
+                                                        value={editTemplateName}
+                                                        onChange={(e) => setEditTemplateName(e.target.value)}
+                                                        className="w-full px-2 py-1 border border-gray-300 rounded text-sm"
+                                                        placeholder="模板名称"
+                                                    />
+                                                    <textarea
+                                                        value={editTemplateContent}
+                                                        onChange={(e) => setEditTemplateContent(e.target.value)}
+                                                        className="w-full px-2 py-1 border border-gray-300 rounded text-sm resize-none"
+                                                        rows={2}
+                                                        placeholder="模板内容（支持 {昵称} 变量）"
+                                                    />
+                                                    <div className="flex gap-2">
+                                                        <button 
+                                                            onClick={() => saveEditedTemplate(template.id)}
+                                                            className="px-2 py-1 bg-xhs-red text-white text-xs rounded hover:bg-red-600"
+                                                        >
+                                                            保存
+                                                        </button>
+                                                        <button 
+                                                            onClick={() => setShowEditTemplate(null)}
+                                                            className="px-2 py-1 bg-gray-100 text-gray-600 text-xs rounded hover:bg-gray-200"
+                                                        >
+                                                            取消
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <>
+                                                    <div className="flex items-start justify-between">
+                                                        <h4 className="text-sm font-medium text-gray-900">{template.name}</h4>
+                                                        <div className="flex gap-1">
+                                                            <button 
+                                                                onClick={() => handleEditTemplate(template)}
+                                                                className="text-xs text-gray-400 hover:text-gray-600"
+                                                            >
+                                                                ✏️
+                                                            </button>
+                                                            <button 
+                                                                onClick={() => deleteTemplate(template.id)}
+                                                                className="text-xs text-gray-400 hover:text-red-500"
+                                                            >
+                                                                🗑️
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                    <p className="text-xs text-gray-500 mt-1 line-clamp-2">
+                                                        {replaceTemplateVariables(template.content, customer.nickname)}
+                                                    </p>
+                                                    <div className="flex gap-2 mt-2">
+                                                        <button 
+                                                            onClick={() => useTemplate(template)}
+                                                            className="flex-1 px-2 py-1 bg-gray-100 text-gray-700 text-xs rounded hover:bg-gray-200 transition-colors"
+                                                        >
+                                                            使用
+                                                        </button>
+                                                        <button 
+                                                            onClick={() => copyTemplate(template)}
+                                                            className="flex-1 px-2 py-1 border border-gray-300 text-gray-600 text-xs rounded hover:bg-gray-50 transition-colors"
+                                                        >
+                                                            复制
+                                                        </button>
+                                                    </div>
+                                                </>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="border-t border-gray-100 pt-4 mb-4">
+                                <div className="flex items-center justify-between mb-3">
+                                    <h3 className="font-medium text-gray-900">🤖 AI 生成回复</h3>
+                                </div>
+                                
+                                {aiReply && (
+                                    <div className="bg-gray-50 rounded-lg p-3 mb-3">
+                                        <p className="text-sm text-gray-700">{aiReply}</p>
+                                        <div className="flex gap-2 mt-2">
+                                            <button 
+                                                onClick={useAIReply}
+                                                className="flex-1 px-2 py-1 bg-xhs-red text-white text-xs rounded hover:bg-red-600 transition-colors"
+                                            >
+                                                使用
+                                            </button>
+                                            <button 
+                                                onClick={copyAIReply}
+                                                className="flex-1 px-2 py-1 border border-gray-300 text-gray-600 text-xs rounded hover:bg-gray-50 transition-colors"
+                                            >
+                                                复制
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                                
+                                <button 
+                                    onClick={doGenerateAIReply}
+                                    disabled={isAiGenerating}
+                                    className="w-full px-3 py-2 bg-gradient-to-r from-xhs-red to-pink-500 text-white text-sm rounded-lg font-medium hover:from-red-600 hover:to-pink-600 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                                >
+                                    {isAiGenerating ? (
+                                        <>
+                                            <span className="animate-spin">⚪</span>
+                                            生成中...
+                                        </>
+                                    ) : (
+                                        <>✨ AI 智能生成</>
+                                    )}
+                                </button>
+                            </div>
+
+                            <div className="border-t border-gray-100 pt-4">
+                                <h3 className="font-medium text-gray-900 mb-3 flex items-center gap-2">
+                                    📊 客户统计
+                                </h3>
+                                <div className="space-y-3">
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-sm text-gray-600">消息总数</span>
+                                        <span className="text-sm font-semibold text-gray-900">{customer.messages.length}</span>
+                                    </div>
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-sm text-gray-600">跟进次数</span>
+                                        <span className="text-sm font-semibold text-gray-900">{customer.followUps.length}</span>
+                                    </div>
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-sm text-gray-600">标签数</span>
+                                        <span className="text-sm font-semibold text-gray-900">{customer.tags.length}</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="mt-4 pt-4 border-t border-gray-100">
+                                <h3 className="font-bold text-gray-900 mb-3">🏷️ 所有标签</h3>
+                                <div className="flex flex-wrap gap-2">
+                                    {tags.map(tag => (
+                                        <button
+                                            key={tag.id}
+                                            onClick={() => handleTagToggle(tag.name)}
+                                            className={`px-3 py-1.5 text-xs rounded-full border transition-all ${
+                                                customer.tags.includes(tag.name)
+                                                    ? 'bg-xhs-red text-white border-xhs-red'
+                                                    : 'bg-white text-gray-600 border-gray-200 hover:border-xhs-red'
+                                            }`}
+                                        >
+                                            {tag.name}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+
+                        {showAddTemplate && (
+                            <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop">
+                                <div className="bg-white rounded-xl shadow-xl p-6 w-full max-w-md mx-4 fade-in">
+                                    <h3 className="text-lg font-bold text-gray-900 mb-4">添加话术模板</h3>
+                                    <div className="space-y-3">
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">模板名称</label>
+                                            <input
+                                                value={newTemplateName}
+                                                onChange={(e) => setNewTemplateName(e.target.value)}
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red"
+                                                placeholder="例如：欢迎语"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-1">模板内容</label>
+                                            <textarea
+                                                value={newTemplateContent}
+                                                onChange={(e) => setNewTemplateContent(e.target.value)}
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red resize-none"
+                                                rows={3}
+                                                placeholder="支持 {昵称} 变量，例如：您好 {昵称}！"
+                                            />
+                                        </div>
+                                        <div className="flex gap-2 mt-4">
+                                            <button 
+                                                onClick={addNewTemplate}
+                                                className="flex-1 px-4 py-2 bg-xhs-red text-white rounded-lg font-medium hover:bg-red-600 transition-colors"
+                                            >
+                                                添加
+                                            </button>
+                                            <button 
+                                                onClick={() => {
+                                                    setShowAddTemplate(false);
+                                                    setNewTemplateName('');
+                                                    setNewTemplateContent('');
+                                                }}
+                                                className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-lg font-medium hover:bg-gray-200 transition-colors"
+                                            >
+                                                取消
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        const StatisticsPanel = ({ customers }) => {
+            const statistics = {
+                total: customers.length,
+                dealt: customers.filter(c => c.tags.includes('已成交')).length,
+                pending: customers.filter(c => c.nextFollowUp).length,
+                highValue: customers.filter(c => c.tags.includes('高价值')).length,
+            };
+
+            const tagStats = defaultTags.map(tag => ({
+                ...tag,
+                count: customers.filter(c => c.tags.includes(tag.name)).length
+            }));
+
+            return (
+                <div className="flex-1 bg-gray-50 p-8 overflow-y-auto">
+                    <h2 className="text-2xl font-bold text-gray-900 mb-6">📊 数据统计</h2>
+                    <div className="grid grid-cols-4 gap-6 mb-8">
+                        <div className="bg-white rounded-xl p-6 shadow-sm">
+                            <p className="text-sm text-gray-500 mb-2">总客户数</p>
+                            <p className="text-3xl font-bold text-gray-900">{statistics.total}</p>
+                        </div>
+                        <div className="bg-white rounded-xl p-6 shadow-sm">
+                            <p className="text-sm text-gray-500 mb-2">已成交</p>
+                            <p className="text-3xl font-bold text-green-600">{statistics.dealt}</p>
+                        </div>
+                        <div className="bg-white rounded-xl p-6 shadow-sm">
+                            <p className="text-sm text-gray-500 mb-2">待跟进</p>
+                            <p className="text-3xl font-bold text-blue-600">{statistics.pending}</p>
+                        </div>
+                        <div className="bg-white rounded-xl p-6 shadow-sm">
+                            <p className="text-sm text-gray-500 mb-2">高价值</p>
+                            <p className="text-3xl font-bold text-red-600">{statistics.highValue}</p>
+                        </div>
+                    </div>
+                    <div className="bg-white rounded-xl p-6 shadow-sm">
+                        <h3 className="font-bold text-gray-900 mb-4">标签分布</h3>
+                        <div className="space-y-3">
+                            {tagStats.map(tag => (
+                                <div key={tag.id} className="flex items-center gap-4">
+                                    <span className="text-sm text-gray-600 w-20">{tag.name}</span>
+                                    <div className="flex-1 bg-gray-100 rounded-full h-4">
+                                        <div
+                                            className={`h-4 rounded-full ${
+                                                tag.color === 'tag-green' ? 'bg-green-500' :
+                                                tag.color === 'tag-blue' ? 'bg-blue-500' :
+                                                tag.color === 'tag-red' ? 'bg-red-500' :
+                                                tag.color === 'tag-yellow' ? 'bg-yellow-500' : 'bg-gray-500'
+                                            }`}
+                                            style={{ width: `${statistics.total > 0 ? (tag.count / statistics.total * 100) : 0}%` }}
+                                        ></div>
+                                    </div>
+                                    <span className="text-sm font-semibold text-gray-900 w-8">{tag.count}</span>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const SettingsPanel = ({ settings, onUpdateSettings, activationStatus, onActivate, password, onChangePassword, customers, tags, onBackup, onRestore }) => {
+            const [apiKey, setApiKey] = useState(settings.apiKey);
+            const [apiUrl, setApiUrl] = useState(settings.apiUrl);
+            const [activationCode, setActivationCode] = useState('');
+            const [oldPassword, setOldPassword] = useState('');
+            const [newPassword, setNewPassword] = useState('');
+            const [confirmNewPassword, setConfirmNewPassword] = useState('');
+            const [message, setMessage] = useState('');
+            const [messageType, setMessageType] = useState('');
+            const [showBackupModal, setShowBackupModal] = useState(false);
+
+            const showNotification = (text, type = 'success') => {
+                setMessage(text);
+                setMessageType(type);
+                setTimeout(() => {
+                    setMessage('');
+                    setMessageType('');
+                }, 3000);
+            };
+
+            const handleSaveAPI = () => {
+                onUpdateSettings({ apiKey, apiUrl });
+                showNotification('API 配置已保存');
+            };
+
+            const handleActivate = () => {
+                if (!activationCode.trim()) {
+                    showNotification('请输入激活码', 'error');
+                    return;
+                }
+                const success = onActivate(activationCode.trim());
+                if (success) {
+                    showNotification('激活成功！');
+                    setActivationCode('');
+                } else {
+                    showNotification('激活码无效', 'error');
+                }
+            };
+
+            const handleChangePassword = () => {
+                if (!oldPassword || !newPassword || !confirmNewPassword) {
+                    showNotification('请填写所有密码字段', 'error');
+                    return;
+                }
+                if (newPassword !== confirmNewPassword) {
+                    showNotification('两次输入的新密码不一致', 'error');
+                    return;
+                }
+                if (newPassword.length < 4) {
+                    showNotification('新密码至少需要4位', 'error');
+                    return;
+                }
+                const success = onChangePassword(oldPassword, newPassword);
+                if (success) {
+                    showNotification('密码修改成功');
+                    setOldPassword('');
+                    setNewPassword('');
+                    setConfirmNewPassword('');
+                } else {
+                    showNotification('原密码错误', 'error');
+                }
+            };
+
+            return (
+                <div className="flex-1 bg-gray-50 p-8 overflow-y-auto">
+                    <h2 className="text-2xl font-bold text-gray-900 mb-6">⚙️ 设置</h2>
+
+                    {message && (
+                        <div className={`mb-6 p-4 rounded-xl ${messageType === 'error' ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
+                            {message}
+                        </div>
+                    )}
+
+                    <div className="space-y-6">
+                        {/* API 配置 */}
+                        <div className="bg-white rounded-xl p-6 shadow-sm">
+                            <h3 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
+                                🔑 API 配置
+                            </h3>
+                            <div className="space-y-4">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">API Key</label>
+                                    <input
+                                        type="password"
+                                        value={apiKey}
+                                        onChange={(e) => setApiKey(e.target.value)}
+                                        placeholder="请输入 API Key"
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">API 地址</label>
+                                    <input
+                                        type="text"
+                                        value={apiUrl}
+                                        onChange={(e) => setApiUrl(e.target.value)}
+                                        placeholder="https://api.openai.com/v1/chat/completions"
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red"
+                                    />
+                                </div>
+                                <button
+                                    onClick={handleSaveAPI}
+                                    className="px-6 py-2.5 bg-xhs-red text-white rounded-xl font-medium hover:bg-red-600 transition-colors"
+                                >
+                                    保存配置
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* 激活码 */}
+                        <div className="bg-white rounded-xl p-6 shadow-sm">
+                            <h3 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
+                                🎫 激活码
+                            </h3>
+                            <div className="space-y-4">
+                                {activationStatus.isActivated ? (
+                                    <div className="flex items-center gap-3 p-4 bg-green-50 rounded-xl border border-green-200">
+                                        <span className="text-2xl">✅</span>
+                                        <div>
+                                            <p className="font-medium text-green-800">已激活</p>
+                                            <p className="text-sm text-green-600">激活码：{activationStatus.code}</p>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-2">输入激活码</label>
+                                            <input
+                                                type="text"
+                                                value={activationCode}
+                                                onChange={(e) => setActivationCode(e.target.value)}
+                                                placeholder="请输入8位激活码"
+                                                maxLength={8}
+                                                className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red uppercase"
+                                            />
+                                        </div>
+                                        <button
+                                            onClick={handleActivate}
+                                            className="px-6 py-2.5 bg-xhs-red text-white rounded-xl font-medium hover:bg-red-600 transition-colors"
+                                        >
+                                            激活
+                                        </button>
+                                        <p className="text-sm text-gray-500">
+                                            免费版最多可添加 {FREE_LIMIT} 个客户，激活后解锁无限客户
+                                        </p>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* 修改密码 */}
+                        <div className="bg-white rounded-xl p-6 shadow-sm">
+                            <h3 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
+                                🔐 修改密码
+                            </h3>
+                            <div className="space-y-4">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">原密码</label>
+                                    <input
+                                        type="password"
+                                        value={oldPassword}
+                                        onChange={(e) => setOldPassword(e.target.value)}
+                                        placeholder="请输入原密码"
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">新密码</label>
+                                    <input
+                                        type="password"
+                                        value={newPassword}
+                                        onChange={(e) => setNewPassword(e.target.value)}
+                                        placeholder="请输入新密码"
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">确认新密码</label>
+                                    <input
+                                        type="password"
+                                        value={confirmNewPassword}
+                                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                                        placeholder="请再次输入新密码"
+                                        className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-xhs-red/20 focus:border-xhs-red"
+                                    />
+                                </div>
+                                <button
+                                    onClick={handleChangePassword}
+                                    className="px-6 py-2.5 bg-xhs-red text-white rounded-xl font-medium hover:bg-red-600 transition-colors"
+                                >
+                                    修改密码
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* 备份恢复 */}
+                        <div className="bg-white rounded-xl p-6 shadow-sm">
+                            <h3 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
+                                💾 备份与恢复
+                            </h3>
+                            <div className="flex gap-4">
+                                <button
+                                    onClick={() => setShowBackupModal(true)}
+                                    className="px-6 py-2.5 bg-gray-100 text-gray-700 rounded-xl font-medium hover:bg-gray-200 transition-colors"
+                                >
+                                    打开备份恢复
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* 版本信息 */}
+                        <div className="bg-white rounded-xl p-6 shadow-sm">
+                            <h3 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
+                                ℹ️ 版本信息
+                            </h3>
+                            <div className="text-sm text-gray-600">
+                                <p>版本：1.0.0</p>
+                                <p className="mt-1">小红客 - 小红书博主CRM系统</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <BackupModal
+                        isOpen={showBackupModal}
+                        onClose={() => setShowBackupModal(false)}
+                        customers={customers}
+                        tags={tags}
+                        onBackup={onBackup}
+                        onRestore={onRestore}
+                    />
+                </div>
+            );
+        };
+
+        const BackupReminder = ({ onClose, onBackup }) => {
+            return (
+                <div className="fixed bottom-6 right-6 z-40 bg-white rounded-xl shadow-xl p-4 max-w-sm fade-in">
+                    <div className="flex items-start gap-3">
+                        <div className="text-3xl">💾</div>
+                        <div className="flex-1">
+                            <h3 className="font-bold text-gray-900 mb-1">备份提醒</h3>
+                            <p className="text-sm text-gray-600 mb-3">您已超过一周未备份数据，建议及时备份以防数据丢失。</p>
+                            <div className="flex gap-2">
+                                <button
+                                    onClick={onBackup}
+                                    className="px-4 py-2 bg-xhs-red text-white rounded-lg text-sm font-medium hover:bg-red-600 transition-colors"
+                                >
+                                    立即备份
+                                </button>
+                                <button
+                                    onClick={onClose}
+                                    className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors"
+                                >
+                                    稍后提醒
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [isLocked, setIsLocked] = useState(true);
+            const [password, setPassword] = useState('');
+            const [customers, setCustomers] = useState([]);
+            const [tags, setTags] = useState([]);
+            const [selectedCustomer, setSelectedCustomer] = useState(null);
+            const [currentFilter, setCurrentFilter] = useState('all');
+            const [searchKeyword, setSearchKeyword] = useState('');
+            const [selectedTagFilter, setSelectedTagFilter] = useState(null);
+            const [selectedCustomerIds, setSelectedCustomerIds] = useState([]);
+            const [showBackupModal, setShowBackupModal] = useState(false);
+            const [showBackupReminder, setShowBackupReminder] = useState(false);
+            const [activationStatus, setActivationStatus] = useState({ isActivated: false, code: null });
+            const [templates, setTemplates] = useState([]);
+            const [settings, setSettings] = useState({ apiKey: '', apiUrl: 'https://api.openai.com/v1/chat/completions' });
+
+            useEffect(() => {
+                if (isLocked) return;
+
+                const loadedCustomers = getCustomers(password);
+                const loadedTags = getTags(password);
+                const loadedActivation = getActivationStatus();
+                const loadedTemplates = getTemplates(password);
+                const loadedSettings = getSettings(password);
+                
+                setCustomers(loadedCustomers);
+                setTags(loadedTags);
+                setActivationStatus(loadedActivation);
+                setTemplates(loadedTemplates);
+                setSettings(loadedSettings);
+                
+                if (loadedCustomers.length > 0) {
+                    setSelectedCustomer(loadedCustomers[0]);
+                }
+
+                if ('Notification' in window && Notification.permission === 'default') {
+                    Notification.requestPermission();
+                }
+
+                const interval = setInterval(() => {
+                    checkReminders(getCustomers(password));
+                }, 60000);
+
+                if (checkBackupReminder()) {
+                    setShowBackupReminder(true);
+                }
+
+                return () => clearInterval(interval);
+            }, [isLocked, password]);
+
+            const handleActivate = (code) => {
+                if (verifyActivationCode(code)) {
+                    const newStatus = { isActivated: true, code: code };
+                    setActivationStatus(newStatus);
+                    saveActivationStatus(newStatus);
+                    return true;
+                }
+                return false;
+            };
+
+            const handleUpdateSettings = (newSettings) => {
+                setSettings(newSettings);
+                saveSettings(newSettings, password);
+            };
+
+            const handleUpdateTemplates = (newTemplates) => {
+                setTemplates(newTemplates);
+                saveTemplates(newTemplates, password);
+            };
+
+            const handleChangePassword = (oldPwd, newPwd) => {
+                if (!verifyPassword(oldPwd)) {
+                    return false;
+                }
+                // 重新加密所有数据
+                const currentCustomers = getCustomers(password);
+                const currentTags = getTags(password);
+                const currentTemplates = getTemplates(password);
+                const currentSettings = getSettings(password);
+                
+                setPassword(newPwd);
+                setPassword(newPwd);
+                
+                saveCustomers(currentCustomers, newPwd);
+                saveTags(currentTags, newPwd);
+                saveTemplates(currentTemplates, newPwd);
+                saveSettings(currentSettings, newPwd);
+                
+                return true;
+            };
+
+            const handleUpdateCustomer = (updatedCustomer) => {
+                const newCustomers = customers.map(c => c.id === updatedCustomer.id ? updatedCustomer : c);
+                setCustomers(newCustomers);
+                saveCustomers(newCustomers, password);
+                if (selectedCustomer?.id === updatedCustomer.id) {
+                    setSelectedCustomer(updatedCustomer);
+                }
+            };
+
+            const handleAddFollowUp = (customerId, content) => {
+                const customer = customers.find(c => c.id === customerId);
+                if (customer) {
+                    const newFollowUp = {
+                        id: Date.now().toString(),
+                        content,
+                        time: new Date().toLocaleString('zh-CN'),
+                    };
+                    const updatedCustomer = {
+                        ...customer,
+                        followUps: [newFollowUp, ...customer.followUps],
+                    };
+                    handleUpdateCustomer(updatedCustomer);
+                }
+            };
+
+            const handleSetNextFollowUp = (customerId, dateTime) => {
+                const customer = customers.find(c => c.id === customerId);
+                if (customer) {
+                    const updatedCustomer = {
+                        ...customer,
+                        nextFollowUp: dateTime,
+                    };
+                    handleUpdateCustomer(updatedCustomer);
+                }
+            };
+
+            const handleAddMessage = (customerId, content) => {
+                const customer = customers.find(c => c.id === customerId);
+                if (customer) {
+                    const newMessage = {
+                        id: Date.now().toString(),
+                        content,
+                        sender: 'user',
+                        time: new Date().toLocaleString('zh-CN'),
+                    };
+                    const updatedCustomer = {
+                        ...customer,
+                        messages: [...customer.messages, newMessage],
+                        lastMessage: content,
+                        lastMessageTime: newMessage.time,
+                        isRead: true,
+                    };
+                    handleUpdateCustomer(updatedCustomer);
+                }
+            };
+
+            const handleUpdateTags = (customerId, newTags) => {
+                const customer = customers.find(c => c.id === customerId);
+                if (customer) {
+                    const updatedCustomer = {
+                        ...customer,
+                        tags: newTags,
+                    };
+                    handleUpdateCustomer(updatedCustomer);
+                }
+            };
+
+            const handleToggleSelect = (customerId) => {
+                setSelectedCustomerIds(prev => 
+                    prev.includes(customerId) 
+                        ? prev.filter(id => id !== customerId)
+                        : [...prev, customerId]
+                );
+            };
+
+            const handleToggleSelectAll = () => {
+                if (selectedCustomerIds.length === filteredCustomers.length) {
+                    setSelectedCustomerIds([]);
+                } else {
+                    setSelectedCustomerIds(filteredCustomers.map(c => c.id));
+                }
+            };
+
+            const handleBatchTag = (tagName) => {
+                const newCustomers = customers.map(customer => {
+                    if (selectedCustomerIds.includes(customer.id)) {
+                        const newTags = customer.tags.includes(tagName)
+                            ? customer.tags
+                            : [...customer.tags, tagName];
+                        return { ...customer, tags: newTags };
+                    }
+                    return customer;
+                });
+                setCustomers(newCustomers);
+                saveCustomers(newCustomers, password);
+                if (selectedCustomer && selectedCustomerIds.includes(selectedCustomer.id)) {
+                    const updatedCustomer = newCustomers.find(c => c.id === selectedCustomer.id);
+                    setSelectedCustomer(updatedCustomer);
+                }
+                setSelectedCustomerIds([]);
+            };
+
+            const handleBatchDelete = () => {
+                if (!confirm(`确定要删除选中的 ${selectedCustomerIds.length} 个客户吗？`)) return;
+                const newCustomers = customers.filter(c => !selectedCustomerIds.includes(c.id));
+                setCustomers(newCustomers);
+                saveCustomers(newCustomers, password);
+                if (selectedCustomer && selectedCustomerIds.includes(selectedCustomer.id)) {
+                    setSelectedCustomer(newCustomers.length > 0 ? newCustomers[0] : null);
+                }
+                setSelectedCustomerIds([]);
+            };
+
+            const handleBatchExport = () => {
+                const selectedCustomers = customers.filter(c => selectedCustomerIds.includes(c.id));
+                exportToExcel(selectedCustomers);
+            };
+
+            const handleRestore = (data) => {
+                setCustomers(data.customers);
+                setTags(data.tags);
+                saveCustomers(data.customers, password);
+                saveTags(data.tags, password);
+                if (data.customers.length > 0) {
+                    setSelectedCustomer(data.customers[0]);
+                }
+            };
+
+            const getFilteredCustomers = () => {
+                let filtered = [...customers];
+
+                switch (currentFilter) {
+                    case 'pending':
+                        filtered = filtered.filter(c => c.nextFollowUp);
+                        break;
+                    case 'dealt':
+                        filtered = filtered.filter(c => c.tags.includes('已成交'));
+                        break;
+                    case 'statistics':
+                        return filtered;
+                }
+
+                if (selectedTagFilter) {
+                    filtered = filtered.filter(c => c.tags.includes(selectedTagFilter));
+                }
+
+                if (searchKeyword) {
+                    const keyword = searchKeyword.toLowerCase();
+                    filtered = filtered.filter(c => 
+                        c.nickname.toLowerCase().includes(keyword) ||
+                        c.lastMessage.toLowerCase().includes(keyword)
+                    );
+                }
+
+                return filtered.sort((a, b) => {
+                    const timeA = new Date(a.lastMessageTime).getTime();
+                    const timeB = new Date(b.lastMessageTime).getTime();
+                    return timeB - timeA;
+                });
+            };
+
+            const filteredCustomers = getFilteredCustomers();
+
+            const getStatistics = () => {
+                const total = customers.length;
+                const dealt = customers.filter(c => c.tags.includes('已成交')).length;
+                const pending = customers.filter(c => c.nextFollowUp).length;
+                const highValue = customers.filter(c => c.tags.includes('高价值')).length;
+                return { total, dealt, pending, highValue };
+            };
+
+            const handleExport = () => {
+                exportToExcel(filteredCustomers);
+            };
+
+            if (isLocked) {
+                return (
+                    <PasswordScreen 
+                        onUnlock={(pwd) => {
+                            setPassword(pwd);
+                            setIsLocked(false);
+                        }}
+                        onSetPassword={(pwd) => {
+                            setPassword(pwd);
+                            setIsLocked(false);
+                        }}
+                    />
+                );
+            }
+
+            return (
+                <div className="h-screen flex flex-col bg-white">
+                    <BatchOperationsBar
+                        selectedCount={selectedCustomerIds.length}
+                        onClearSelection={() => setSelectedCustomerIds([])}
+                        onBatchTag={handleBatchTag}
+                        onBatchDelete={handleBatchDelete}
+                        onBatchExport={handleBatchExport}
+                        tags={tags}
+                    />
+                    <div className="flex-1 flex">
+                        <Sidebar
+                            currentFilter={currentFilter}
+                            onFilterChange={setCurrentFilter}
+                            statistics={getStatistics()}
+                            onOpenBackup={() => setShowBackupModal(true)}
+                            customerCount={customers.length}
+                            isActivated={activationStatus.isActivated}
+                        />
+                        {currentFilter === 'statistics' ? (
+                            <StatisticsPanel customers={customers} />
+                        ) : currentFilter === 'settings' ? (
+                            <SettingsPanel 
+                                settings={settings}
+                                onUpdateSettings={handleUpdateSettings}
+                                activationStatus={activationStatus}
+                                onActivate={handleActivate}
+                                password={password}
+                                onChangePassword={handleChangePassword}
+                                customers={customers}
+                                tags={tags}
+                                onBackup={() => updateBackupTimestamp()}
+                                onRestore={handleRestore}
+                            />
+                        ) : (
+                            <>
+                                <CustomerList
+                                    customers={filteredCustomers}
+                                    selectedCustomer={selectedCustomer}
+                                    onSelectCustomer={setSelectedCustomer}
+                                    searchKeyword={searchKeyword}
+                                    onSearchChange={setSearchKeyword}
+                                    tags={tags}
+                                    selectedTagFilter={selectedTagFilter}
+                                    onTagFilterChange={setSelectedTagFilter}
+                                    onExport={handleExport}
+                                    selectedCustomerIds={selectedCustomerIds}
+                                    onToggleSelect={handleToggleSelect}
+                                    onToggleSelectAll={handleToggleSelectAll}
+                                />
+                                {selectedCustomer ? (
+                                    <CustomerDetail
+                                        customer={selectedCustomer}
+                                        tags={tags}
+                                        onUpdateTags={handleUpdateTags}
+                                        onAddFollowUp={handleAddFollowUp}
+                                        onSetNextFollowUp={handleSetNextFollowUp}
+                                        onAddMessage={handleAddMessage}
+                                        allCustomers={customers}
+                                        onCustomerSelect={setSelectedCustomer}
+                                        templates={templates}
+                                        onUpdateTemplates={handleUpdateTemplates}
+                                        settings={settings}
+                                    />
+                                ) : (
+                                    <div className="flex-1 flex items-center justify-center bg-gray-50">
+                                        <div className="text-center text-gray-400">
+                                            <svg className="w-16 h-16 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0,4.418-4.03,8-9,8a9.863,9.863,0,0,1-4.255-.949L3,20l1.395-3.72C3.512,15.042,3,13.574,3,12c0-4.418,4.03-8,9-8s9,3.582,9,8z" />
+                                            </svg>
+                                            <p className="text-lg">请选择一个客户查看详情</p>
+                                        </div>
+                                    </div>
+                                )}
+                            </>
+                        )}
+                    </div>
+                    <BackupModal
+                        isOpen={showBackupModal}
+                        onClose={() => setShowBackupModal(false)}
+                        customers={customers}
+                        tags={tags}
+                        onBackup={() => updateBackupTimestamp()}
+                        onRestore={handleRestore}
+                    />
+                    {showBackupReminder && (
+                        <BackupReminder
+                            onClose={() => setShowBackupReminder(false)}
+                            onBackup={() => {
+                                setShowBackupReminder(false);
+                                setShowBackupModal(true);
+                            }}
+                        />
+                    )}
+                </div>
+            );
+        };
+
+        ReactDOM.createRoot(document.getElementById('app')).render(<App />);
+    </script>
+</body>
+</html>
